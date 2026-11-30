@@ -38,10 +38,11 @@ const ANSI_BRIGHT_WHITE = "\x1b[97m";
 const UTF8ConsoleOutput = struct {
     original: if (builtin.os.tag == .windows) c_uint else void,
 
+    extern "kernel32" fn GetConsoleOutputCP() callconv(.winapi) c_uint;
+    extern "kernel32" fn SetConsoleOutputCP(code_page: c_uint) callconv(.winapi) c_int;
+
     fn init() UTF8ConsoleOutput {
         if (builtin.os.tag == .windows) {
-            const GetConsoleOutputCP = @extern(c_uint, .{ .name = "GetConsoleOutputCP", .library = "kernel32" });
-            const SetConsoleOutputCP = @extern(c_uint, .{ .name = "SetConsoleOutputCP", .library = "kernel32" });
             const original = GetConsoleOutputCP();
             _ = SetConsoleOutputCP(65001);
             return .{ .original = original };
@@ -51,7 +52,6 @@ const UTF8ConsoleOutput = struct {
 
     fn deinit(self: UTF8ConsoleOutput) void {
         if (builtin.os.tag == .windows) {
-            const SetConsoleOutputCP = @extern(c_uint, .{ .name = "SetConsoleOutputCP", .library = "kernel32" });
             _ = SetConsoleOutputCP(self.original);
         }
     }
@@ -192,13 +192,52 @@ fn getIconColor(allocator: std.mem.Allocator, environ_map: *const std.process.En
     return getColor(allocator, environ_map, "ZPROMPT_ICON_COLOR");
 }
 
-/// zsh用のエスケープシーケンスラッパー関数
-/// ANSIエスケープシーケンスを %{ と %} で囲む
-fn wrapForZsh(allocator: std.mem.Allocator, escape_seq: []const u8) ![]const u8 {
-    if (escape_seq.len == 0) {
-        return try allocator.dupe(u8, "");
+const PromptFormat = enum {
+    zsh,
+    ansi,
+    bash,
+
+    fn parse(value: ?[]const u8) PromptFormat {
+        return std.meta.stringToEnum(PromptFormat, value orelse return .zsh) orelse .zsh;
     }
-    return try std.fmt.allocPrint(allocator, "%{{{s}%}}", .{escape_seq});
+
+    fn writeEscape(self: PromptFormat, out: *std.Io.Writer, seq: []const u8) !void {
+        switch (self) {
+            .zsh => try out.print("%{{{s}%}}", .{seq}),
+            .ansi => try out.writeAll(seq),
+            // PS1 command substitution runs after Bash decodes \[ and \].
+            // Give Readline the actual start/end-ignore bytes instead.
+            .bash => try out.print("\x01{s}\x02", .{seq}),
+        }
+    }
+
+    fn writePart(self: PromptFormat, out: *std.Io.Writer, color: []const u8, comptime fmt: []const u8, args: anytype) !void {
+        if (color.len != 0) try self.writeEscape(out, color);
+        try out.print(fmt, args);
+        if (color.len != 0) try self.writeEscape(out, ANSI_RESET);
+        try out.writeByte(' ');
+    }
+};
+
+test "prompt format defaults to zsh" {
+    try std.testing.expectEqual(PromptFormat.zsh, PromptFormat.parse(null));
+    try std.testing.expectEqual(PromptFormat.zsh, PromptFormat.parse(""));
+    try std.testing.expectEqual(PromptFormat.zsh, PromptFormat.parse("unknown"));
+}
+
+test "only colors and resets are nonprinting, not prompt text or spaces" {
+    for ([_]struct { name: []const u8, expected: []const u8 }{
+        .{ .name = "zsh", .expected = "%{\x1b[34m%}(main)%{\x1b[0m%} 🦀 " },
+        .{ .name = "ansi", .expected = "\x1b[34m(main)\x1b[0m 🦀 " },
+        .{ .name = "bash", .expected = "\x01\x1b[34m\x02(main)\x01\x1b[0m\x02 🦀 " },
+    }) |case| {
+        var buf: [128]u8 = undefined;
+        var out = std.Io.Writer.fixed(&buf);
+        const format = PromptFormat.parse(case.name);
+        try format.writePart(&out, ANSI_BLUE, "({s})", .{"main"});
+        try format.writePart(&out, "", "{s}", .{DEFAULT_PROMPT_ICON});
+        try std.testing.expectEqualStrings(case.expected, out.buffered());
+    }
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -231,35 +270,27 @@ pub fn main(init: std.process.Init) !void {
     const icon_color = try getIconColor(allocator, environ_map);
     defer allocator.free(icon_color);
 
-    // Wrap colors for zsh
-    const wrapped_dir_color = try wrapForZsh(allocator, dir_color);
-    defer allocator.free(wrapped_dir_color);
-    const wrapped_git_color = try wrapForZsh(allocator, git_color);
-    defer allocator.free(wrapped_git_color);
-    const wrapped_icon_color = try wrapForZsh(allocator, icon_color);
-    defer allocator.free(wrapped_icon_color);
-    const wrapped_reset = try wrapForZsh(allocator, ANSI_RESET);
-    defer allocator.free(wrapped_reset);
+    const format = PromptFormat.parse(environ_map.get("ZPROMPT_FORMAT"));
 
     if (cwd.len != 0) {
         // cwd の先頭が home と一致する場合は "~" に置き換える
         if (std.mem.startsWith(u8, cwd, home)) {
-            try stdout.print("{s}~{s}{s} ", .{ wrapped_dir_color, cwd[home.len..], if (dir_color.len > 0) wrapped_reset else "" });
+            try format.writePart(stdout, dir_color, "~{s}", .{cwd[home.len..]});
         } else {
-            try stdout.print("{s}{s}{s} ", .{ wrapped_dir_color, cwd, if (dir_color.len > 0) wrapped_reset else "" });
+            try format.writePart(stdout, dir_color, "{s}", .{cwd});
         }
     }
 
     const git_branch = getGitBranch(allocator, io, environ_map) catch "";
     defer allocator.free(git_branch);
     if (git_branch.len != 0) {
-        try stdout.print("{s}({s}){s} ", .{ wrapped_git_color, git_branch, if (git_color.len > 0) wrapped_reset else "" });
+        try format.writePart(stdout, git_color, "({s})", .{git_branch});
     }
 
     // プロンプトアイコンを環境変数 ZPROMPT_ICON から取得 (デフォルト: 🦀)
     const prompt_icon = try getPromptIcon(allocator, environ_map);
     defer allocator.free(prompt_icon);
-    try stdout.print("{s}{s}{s} ", .{ wrapped_icon_color, prompt_icon, if (icon_color.len > 0) wrapped_reset else "" });
+    try format.writePart(stdout, icon_color, "{s}", .{prompt_icon});
 
     // Flush stdout
     try stdout.flush();

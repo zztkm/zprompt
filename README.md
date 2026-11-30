@@ -15,7 +15,7 @@ setopt PROMPT_SUBST
 PROMPT='$(zprompt)'
 ```
 
-注意: カラーを設定する機能は zsh でのみ対応です。
+カラーは zsh、Bash、Nushell、winzsh で利用できます。シェルに合わせて `ZPROMPT_FORMAT` を設定してください。
 
 ## 方針
 
@@ -24,7 +24,7 @@ PROMPT='$(zprompt)'
 
 ## Build
 
-Zig version 0.14.1 でビルドを確認しています。
+Zig 0.16.0 を使用します。
 
 ```bash
 # Debug build
@@ -45,8 +45,29 @@ zig build -Doptimize=ReleaseFast
 以下のように `.zshrc` に PROMPT を設定してください。
 
 ```zsh
+export ZPROMPT_FORMAT=zsh
 setopt PROMPT_SUBST
 PROMPT='$(zprompt)'
+```
+
+### Bash
+
+`.bashrc` に設定します。コマンド置換が入力のたびに実行されるように、`PS1` の値はシングルクォートで囲みます。
+
+```bash
+export ZPROMPT_FORMAT=bash
+export ZPROMPT_DIR_COLOR=blue
+PS1='$(zprompt)'
+```
+
+### winzsh
+
+`.winzshrc` では ANSI 形式を選択します。
+
+```sh
+export ZPROMPT_FORMAT=ansi
+export ZPROMPT_DIR_COLOR='\e[38;2;127;214;210m'
+export PROMPT_COMMAND=zprompt.exe
 ```
 
 ### Nushell
@@ -59,6 +80,8 @@ def create_left_prompt [] {
 }
 
 export-env { load-env {
+    ZPROMPT_FORMAT: "ansi"
+    ZPROMPT_DIR_COLOR: "blue"
     PROMPT_COMMAND: {||
         # jobs are not supported
         create_left_prompt
@@ -73,6 +96,16 @@ export-env { load-env {
 ```
 
 ## 環境変数
+
+### ZPROMPT_FORMAT
+
+色コードとリセットの出力形式を選びます。シェルの自動判定はしません。色が未設定の部分には、どの形式でも色コードや囲みは付きません。
+
+| 値 | 色コードの扱い |
+|---|---|
+| `zsh`（既定） | `%{` と `%}` で囲む。未指定・空・未知の値も既存設定と同じこの形式。 |
+| `ansi` | 囲みなし。Nushell や winzsh のように ANSI を解釈するプロンプト向け。 |
+| `bash` | Readline が表示幅に数えないように制御バイト SOH (`0x01`) と STX (`0x02`) で囲む。`PS1='$(zprompt)'` 向け。 |
 
 ### ZPROMPT_ICON
 
