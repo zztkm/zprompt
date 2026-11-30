@@ -11,7 +11,7 @@ zig build
 
 **Release build:**
 ```bash
-zig build -Doptimize=ReleaseFast
+zig build -Doptimize=fast
 ```
 
 **Run the application:**
@@ -56,7 +56,7 @@ This is a shell prompt utility written in Zig that displays information about th
 **Key components:**
 
 - **UTF8ConsoleOutput**: Windows-specific UTF-8 console support that sets/restores console code page
-- **Platform abstraction**: Separate implementations for Windows/POSIX systems for hostname and home directory detection
+- **Platform abstraction**: Uses `USERPROFILE` on Windows and `HOME` on Linux/macOS for home directory detection
 - **Git integration**: Parses `git status` output to extract branch/tag names, forces English output via LC_MESSAGES=C
 - **Path handling**: Replaces home directory paths with `~` for display
 
@@ -77,9 +77,9 @@ This is a shell prompt utility written in Zig that displays information about th
 - Available color names: black, red, green, yellow, blue, magenta, cyan, white (plus bright_ variants)
 - Special modifiers: bold, dim, reset
 
-**Memory management**: Uses different allocators based on build mode (DebugAllocator for Debug/ReleaseSafe, smp_allocator for release builds).
+**Memory management**: Uses the general-purpose allocator provided by `std.process.Init`.
 
 ## Zig Version
 
-Built and tested with Zig 0.14.1.
+Built and tested with Zig 0.17.1.
 

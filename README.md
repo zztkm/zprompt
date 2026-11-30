@@ -24,14 +24,14 @@ PROMPT='$(zprompt)'
 
 ## Build
 
-Zig 0.16.0 を使用します。
+Zig 0.17.1 を使用します。
 
 ```bash
 # Debug build
 zig build
 
 # Release Build
-zig build -Doptimize=ReleaseFast
+zig build -Doptimize=fast
 ```
 
 出力先 `zig-out/bin/zprompt` (Windows `zig-out\bin\zprompt.exe`)

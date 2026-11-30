@@ -57,26 +57,6 @@ const UTF8ConsoleOutput = struct {
     }
 };
 
-fn getPosixHostName() ![]const u8 {
-    const hostnamebuffer: [std.posix.HOST_NAME_MAX]u8 = [_]u8{0} ** std.posix.HOST_NAME_MAX;
-    const hostname = try std.posix.gethostname(hostnamebuffer);
-    if (std.mem.indexOfScalar(u8, hostname, '.')) |index| {
-        return hostname[0..index];
-    }
-    return hostname;
-}
-
-fn getHostName() ![]const u8 {
-    return switch (builtin.os.tag) {
-        // TODO(zztkm): Windows でのホスト名取得方法を調査して実装する
-        // 参考: https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-gethostname
-        .windows => error.NotImplemented,
-        .linux => getPosixHostName(),
-        .macos => getPosixHostName(),
-        else => error.NotImplemented,
-    };
-}
-
 fn getCWD(io: std.Io, allocator: std.mem.Allocator) ![:0]u8 {
     return try std.process.currentPathAlloc(io, allocator);
 }

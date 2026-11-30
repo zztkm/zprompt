@@ -1,3 +1,3 @@
 .PHONY: build
 build:
-	zig build -Doptimize=ReleaseFast
+	zig build -Doptimize=fast
